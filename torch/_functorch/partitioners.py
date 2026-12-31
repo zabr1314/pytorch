@@ -27,7 +27,6 @@ from torch._inductor.custom_graph_pass import (
 from torch._inductor.fx_passes.control_dependencies import (
     control_deps as control_deps_hop,
 )
-from torch._library.fake_class_registry import FakeScriptObject
 from torch._logging import LazyString
 from torch._subclasses.fake_tensor import is_fake_tensor
 from torch.fx.experimental._backward_state import BackwardState
@@ -195,8 +194,8 @@ def _extract_fwd_bwd_modules(
         omit_aot_autograd_runtime: When True, skips postprocessing that is
             only needed when the resulting modules will be wrapped in a custom
             autograd.Function (the AOTAutograd path). This includes: tangent input
-            handling, version-counter check sorting of saved tensors, opaque object
-            (FakeScriptObject) separation, and fp8 activation quantization. Set this
+            handling, version-counter check sorting of saved tensors, opaque node
+            separation, and fp8 activation quantization. Set this
             to True when the fwd/bwd modules will be executed directly without autograd.
     """
     fwd_outputs, bwd_outputs, fwd_outputs_descs, bwd_outputs_descs = (
@@ -337,14 +336,14 @@ def _extract_fwd_bwd_modules(
         # 2. tensors_saved_with_no_vc_check_slice - tensors stashed on ctx without save_for_backward
         # The sort is stable, so the relative order within each group is preserved.
         #
-        # Additionally, separate out opaque objects (FakeScriptObject) from tensors.
+        # Additionally, separate out opaque objects from tensors.
         # Opaque objects should be placed after tensors in the forward outputs.
         saved_values_with_vc_check = []
         saved_values_no_vc_check = []
         saved_opaque_objects = []
         for node in saved_values:
             # Check if this is an opaque object
-            if isinstance(node.meta.get("val"), FakeScriptObject):
+            if is_opaque_node(node):
                 saved_opaque_objects.append(node)
             elif node.meta.get("saved_tensor_with_no_vc_check", False):
                 saved_values_no_vc_check.append(node)
@@ -364,7 +363,7 @@ def _extract_fwd_bwd_modules(
                     )
 
         # Now, we re-generate the fwd graph, and the bwd graph if its inputs changed.
-        # Convention for saved acts is (tensors_with_vc_check, tensors_no_vc_check, opaque_objects, symints, opaque_nodes)
+        # Convention for saved acts is (tensors_with_vc_check, tensors_no_vc_check, opaque_objects, opaque_nodes, symints)
         fwd_graph = _extract_graph_with_inputs_outputs(
             joint_module.graph,
             primal_inputs + fwd_seed_offset_inputs,
@@ -440,7 +439,8 @@ def _extract_fwd_bwd_modules(
     fwd_module = fx._lazy_graph_module._make_graph_module(joint_module, fwd_graph)
     bwd_module = fx._lazy_graph_module._make_graph_module(joint_module, bwd_graph)
     if (
-        inductor_config.post_grad_fusion_options.get(
+        not omit_aot_autograd_runtime
+        and inductor_config.post_grad_fusion_options.get(
             "activation_quantization_aten_pass", None
         )
         is not None
@@ -661,7 +661,10 @@ def default_partition(
     if graph_has_recomputable_ops:
         if graph_has_recomputable_rng_ops:
             fw_module, bw_module = functionalize_rng_ops(
-                joint_module, fw_module, bw_module, len(saved_sym_nodes)
+                joint_module,
+                fw_module,
+                bw_module,
+                num_fwd_outputs=num_fwd_outputs,
             )
         bw_module = reordering_to_mimic_autograd_engine(bw_module)
 
@@ -1526,7 +1529,10 @@ def min_cut_rematerialization_partition(
     if graph_has_recomputable_ops:
         if graph_has_recomputable_rng_ops:
             fw_module, bw_module = functionalize_rng_ops(
-                joint_module, fw_module, bw_module, len(saved_sym_nodes)
+                joint_module,
+                fw_module,
+                bw_module,
+                num_fwd_outputs=num_fwd_outputs,
             )
     bw_module = reordering_to_mimic_autograd_engine(bw_module)
 
