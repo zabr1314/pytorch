@@ -9581,7 +9581,10 @@ register_lowering(aten._neg_view)(neg)
 # unrounded, as eager's dropout compares them.
 def register_compare(aten_fn):
     return register_pointwise(
-        aten_fn, override_return_dtype=torch.bool, round_lowp_inputs=True
+        aten_fn,
+        override_return_dtype=torch.bool,
+        symint_args=True,
+        round_lowp_inputs=True,
     )
 
 
