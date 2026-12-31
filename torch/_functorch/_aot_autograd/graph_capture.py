@@ -21,7 +21,7 @@ from torch.fx.experimental.proxy_tensor import make_fx
 from torchgen.utils import dataclass_repr
 
 from .. import config
-from .descriptors import AOTInput, BackwardTokenAOTInput
+from .descriptors import AOTInput, BackwardTokenAOTInput, InputMutationAOTOutput
 from .functional_utils import (
     assert_functional_graph,
     propagate_input_mutation_stacktraces,
@@ -367,23 +367,60 @@ def aot_dispatch_base_graph(
     if aot_config.is_export and mod_when_exporting_non_strict is not None:
         # We update metadata to consider any assigned buffers as buffer mutations.
         i = len(dict(mod_when_exporting_non_strict.named_parameters()))
+        mutated_buffers = False
+        buf_name_to_idx: dict[str, int] = {}
         for name, _ in mod_when_exporting_non_strict.named_buffers():
+            buf_name_to_idx[name] = i
             if name in assigned_buffers and not fw_metadata.input_info[i].mutates_data:
+                # keep_input_mutations=False ensures mutation_type becomes
+                # MUTATED_OUT_GRAPH rather than MUTATED_IN_GRAPH, so
+                # mutated_graph_handled_indices* do not change.
                 fw_metadata.input_info[i] = dataclasses.replace(
-                    fw_metadata.input_info[i], mutates_data=True
+                    fw_metadata.input_info[i],
+                    mutates_data=True,
+                    keep_input_mutations=False,
                 )
-                fw_metadata.num_mutated_inp_runtime_indices += 1
+                mutated_buffers = True
             i += 1
+        if mutated_buffers:
+            fw_metadata._recompute_mutated_inp_counts()
 
         # We add nodes corresponding to buffer assignments as output nodes in the graph.
-        add_nodes = []
+        # Prepending in assigned_buffers iteration order matches existing export output
+        # ordering; keep desc and output_stack_traces aligned with output_node.args[0].
+        add_nodes: list[torch.fx.Node] = []
+        add_descs: list[InputMutationAOTOutput] = []
         output_node = list(fw_module.graph.nodes)[-1]
-        for name in assigned_buffers.values():
+        for buf_name, node_name in assigned_buffers.items():
             for node in fw_module.graph.nodes:
-                if node.name == name:
+                if node.name == node_name:
                     add_nodes.append(node)
                     node.users[output_node] = None
-        output_node.args = ((*add_nodes, *output_node.args[0]),)
+                    buf_idx = buf_name_to_idx.get(buf_name)
+                    if buf_idx is not None and buf_idx < len(flat_args_descs):
+                        add_descs.append(
+                            InputMutationAOTOutput(flat_args_descs[buf_idx])
+                        )
+        old_out_args = output_node.args[0]
+        output_node.args = ((*add_nodes, *old_out_args),)
+        if add_nodes:
+            old_desc = output_node.meta.get("desc")
+            if (
+                isinstance(old_desc, list)
+                and len(old_desc) == len(old_out_args)
+                and len(add_descs) == len(add_nodes)
+            ):
+                output_node.meta["desc"] = [*add_descs, *old_desc]
+            else:
+                output_node.meta.pop("desc", None)
+            old_traces = output_node.meta.get("output_stack_traces")
+            if isinstance(old_traces, list) and len(old_traces) == len(old_out_args):
+                output_node.meta["output_stack_traces"] = [
+                    *(n.meta.get("stack_trace") for n in add_nodes),
+                    *old_traces,
+                ]
+            else:
+                output_node.meta.pop("output_stack_traces", None)
 
     # As long as we opted to remove input mutations, then
     # there should be *NO* mutating ops in the graph at this point.
