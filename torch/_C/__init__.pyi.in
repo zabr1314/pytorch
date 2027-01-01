@@ -1296,7 +1296,7 @@ def _get_obj_in_tls(key: str) -> Any: ...
 def _is_key_in_tls(key: str) -> _bool: ...
 def _remove_obj_from_tls(key: str) -> None: ...
 def _select_batch_norm_backend(*args, **kwargs) -> BatchNormBackend: ...
-def _select_conv_backend(*args, **kwargs) -> ConvBackend: ...
+def _select_conv_backend(*args, **kwargs) -> _ConvBackend: ...
 def _is_contiguous_or_false(
     sizes: Sequence[_int | SymInt],
     strides: Sequence[_int | SymInt],
@@ -1325,7 +1325,7 @@ def _is_channels_last_contiguous_3d(
 def _conv_determine_backend_memory_format(
     input: Tensor,
     weight: Tensor,
-    backend: ConvBackend,
+    backend: _ConvBackend,
 ) -> memory_format: ...
 def _has_storage(x: Tensor) -> _bool: ...
 def _has_storage_data(x: Tensor) -> _bool: ...
@@ -1498,13 +1498,29 @@ class _ROCmFABackend:
     AOTriton: _ROCmFABackend
     Ck: _ROCmFABackend
 
-# mypy error:
-# Error (MYPY) [misc]
-# Detected enum "torch._C.ConvBackend" in a type stub with zero members.
-# There is a chance this is due to a recent change in the semantics of enum
-# membership. If so, use `member = value` to mark an enum member, instead of
-# `member: type`
-class ConvBackend(Enum): ...  # type: ignore[misc]
+# Defined in torch/csrc/Module.cpp
+class _ConvBackend:
+    CudaDepthwise2d: _ConvBackend
+    CudaDepthwise3d: _ConvBackend
+    Cudnn: _ConvBackend
+    CudnnTranspose: _ConvBackend
+    Empty: _ConvBackend
+    Miopen: _ConvBackend
+    MiopenDepthwise: _ConvBackend
+    MiopenTranspose: _ConvBackend
+    Mkldnn: _ConvBackend
+    MkldnnEmpty: _ConvBackend
+    NnpackSpatial: _ConvBackend
+    Overrideable: _ConvBackend
+    Slow2d: _ConvBackend
+    Slow3d: _ConvBackend
+    SlowDilated2d: _ConvBackend
+    SlowDilated3d: _ConvBackend
+    SlowTranspose2d: _ConvBackend
+    SlowTranspose3d: _ConvBackend
+    Winograd3x3Depthwise: _ConvBackend
+    Xnnpack2d: _ConvBackend
+    Mps: _ConvBackend
 
 class Tag(Enum):
     ${tag_attributes}
